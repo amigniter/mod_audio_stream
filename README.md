@@ -4,15 +4,19 @@
 
 Streams real-time audio between FreeSWITCH and external systems with correct lifecycle management, thread safety and predictable memory usage.
 
-> **Looking for realtime Voice AI integration?**
->
-> - **[mod_realtime_ai](https://modrealtime.ai/)** — Native FreeSWITCH
->   speech-to-speech integration with OpenAI Realtime, Google Gemini,
->   ElevenLabs Agents, and Azure Voice Live.
->
-> - **[SIP Realtime AI Gateway](https://modrealtime.ai/sip-realtime-ai)** —
->   Standalone SIP/RTP-to-AI integration. Connect SIP endpoints directly
->   to realtime AI providers without requiring FreeSWITCH or another PBX.
+### Building a Realtime Voice AI Application?
+
+Go beyond audio streaming with our self-hosted Realtime Voice AI solutions.
+
+| **mod_realtime_ai** | **sip_realtime_ai** |
+| :--- | :--- |
+| Native Voice AI for FreeSWITCH | Standalone SIP, WebRTC & WebSocket Gateway |
+| Direct speech-to-speech AI integration. No external WebSocket proxy required. | Connect PBXs, SIP endpoints, browsers and custom applications directly to AI providers. |
+| OpenAI, Gemini, ElevenLabs, Azure, Grok | OpenAI, Gemini, ElevenLabs, Azure, Grok, Custom WS/WSS |
+| Per-call API, full-duplex audio, barge-in | Opus, G.711, Lua 5.4, WebSocket control, live AI switching, recording and failover |
+| **[Explore product →](https://modrealtime.ai/mod-realtime-ai)** | **[Explore product →](https://modrealtime.ai/sip-realtime-ai)** |
+
+**Free Community Editions · Self-hosted · Production-ready**
 
 ### Editions
 
