@@ -109,6 +109,8 @@ The following channel variables can be used to fine tune websocket connection an
 | -------------------------------------- | ------------------------------------------------------- | ------- |
 | STREAM_MESSAGE_DEFLATE                 | true or 1, disables per message deflate                 | off     |
 | STREAM_HEART_BEAT                      | number of seconds, interval to send the heart beat      | off     |
+| STREAM_CONNECTION_TIMEOUT              | Connection timeout in seconds (0–3600; 0 disables)      | 1       |
+| STREAM_MAX_MISSED_PONGS                 | Maximum unanswered pings (1–100)                           | 2       |
 | STREAM_SUPPRESS_LOG                    | true or 1, suppresses printing to log                   | off     |
 | STREAM_BUFFER_SIZE                     | buffer duration in milliseconds, divisible by 20        | 20      |
 | STREAM_EXTRA_HEADERS                   | JSON object for additional headers in string format     | none    |
@@ -120,6 +122,8 @@ The following channel variables can be used to fine tune websocket connection an
 
 - Per message deflate compression option is enabled by default. It can lead to a very nice bandwidth savings. To disable it set the channel var to `true|1`.
 - Heart beat, sent every xx seconds when there is no traffic to make sure that load balancers do not kill an idle connection.
+- Connection timeout controls the WebSocket connection/handshake timer. A value of `0` disables this timer.
+- Maximum missed pongs applies only when `STREAM_HEART_BEAT` is enabled. Invalid timeout or missed-pong values fall back to the defaults with a warning. Set these variables before starting the stream.
 - Suppress parameter is omitted by default(false). All the responses from websocket server will be printed to the log. Not to flood the log you can suppress it by setting the value to `true|1`. Events are fired still, it only affects printing to the log.
 - `Buffer Size` actually represents a duration of audio chunk sent to websocket. If you want to send e.g. 100ms audio packets to your ws endpoint
 you would set this variable to 100. If ommited, default packet size of 20ms will be sent as grabbed from the audio channel (which is default FreeSWITCH frame size)
@@ -179,6 +183,52 @@ Pauses audio stream
 uuid_audio_stream <uuid> resume
 ```
 Resumes audio stream
+
+### Streaming statistics
+
+```
+uuid_audio_stream <uuid> stats
+```
+
+Returns a JSON snapshot for an active or paused stream:
+
+```json
+{
+  "state": "active",
+  "websocket_connected": true,
+  "audio_ready": true,
+  "sample_rate": 8000,
+  "channels": 1,
+  "format": "pcm16",
+  "buffer_ms": 20,
+  "duration_ms": 10000,
+  "audio": {
+    "chunks_prepared": 500,
+    "bytes_prepared": 160000,
+    "chunks_queued": 498,
+    "bytes_queued": 159360,
+    "chunks_not_ready": 2,
+    "bytes_not_ready": 640,
+    "chunks_rejected": 0,
+    "bytes_rejected": 0
+  }
+}
+```
+
+- `duration_ms` is elapsed monotonic time since stream creation, including paused time.
+- `buffer_ms` is the configured audio chunk/buffer duration (20 ms by default).
+- `websocket_connected` and `audio_ready` report the current WebSocket and audio gate state.
+- `prepared` counts non-empty PCM16 chunks after optional resampling and buffering.
+- `queued` counts chunks accepted by libwsc, not bytes confirmed as delivered to the remote peer.
+- `not_ready` counts prepared chunks skipped because the WebSocket/audio gate was not ready.
+- `rejected` counts prepared chunks for which libwsc returned a failed send submission.
+- Byte counters measure PCM16 payload bytes, excluding WebSocket headers, compression and TLS overhead.
+
+Counters reset when a new stream is created. Paused audio, media-bug samples
+skipped before chunk preparation, and incomplete buffered chunks are not counted.
+Snapshots are best-effort during concurrent streaming; individual counters may
+be sampled at slightly different instants. The API returns an error when no
+stream is active or paused.
 
 ## Events
 Module will generate the following event types:

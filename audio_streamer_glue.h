@@ -13,6 +13,7 @@
 int validate_ws_uri(const char* url, char *wsUri);
 switch_status_t is_valid_utf8(const char *str);
 switch_status_t stream_session_send_text(switch_core_session_t *session, char* text);
+switch_status_t stream_session_stats(switch_core_session_t *session, switch_stream_handle_t *stream);
 switch_status_t stream_session_pauseresume(switch_core_session_t *session, int pause);
 switch_status_t stream_session_init(switch_core_session_t *session, responseHandler_t responseHandler,
     uint32_t samples_per_second, char *wsUri, int sampling, int channels, char* metadata, void **ppUserData);
