@@ -152,16 +152,29 @@ The freeswitch module exposes the following API commands:
 ```
 uuid_audio_stream <uuid> start <wss-url> <mix-type> <sampling-rate> <metadata>
 ```
-Attaches a media bug and starts streaming audio (in L16 format) to the websocket server. FS default is 8k. If sampling-rate is other than 8k it will be resampled.
+Attaches a media bug and starts streaming audio (in L16 format) to the websocket server. The default output sample rate is 8 kHz. Audio is resampled when the requested rate differs from the FreeSWITCH media rate.
 - `uuid` - Freeswitch channel unique id
 - `wss-url` - websocket url `ws://` or `wss://`
 - `mix-type` - choice of 
   - "mono" - single channel containing caller's audio
   - "mixed" - single channel containing both caller and callee audio
   - "stereo" - two channels with caller audio in one and callee audio in the other.
-- `sampling-rate` - choice of
-  - "8k" = 8000 Hz sample rate will be generated
-  - "16k" = 16000 Hz sample rate will be generated
+- `sampling-rate` - output rate (optional; default `8k`). Supported values:
+
+  | kHz alias | Numeric Hz | PCM16 mono bytes per 20 ms |
+  | --- | ---: | ---: |
+  | `8k` | `8000` | 320 |
+  | `16k` | `16000` | 640 |
+  | `24k` | `24000` | 960 |
+  | `32k` | `32000` | 1280 |
+  | `40k` | `40000` | 1600 |
+  | `48k` | `48000` | 1920 |
+  | `56k` | `56000` | 2240 |
+  | `64k` | `64000` | 2560 |
+
+  Rates must be positive multiples of 8000 Hz, between 8000 and 64000 Hz.
+  The `k` suffix is case-insensitive. Invalid rates are rejected before
+  attaching the media bug.
 - `metadata` - (optional) a valid `utf-8` text to send. It will be sent the first before audio streaming starts.
 
 ```

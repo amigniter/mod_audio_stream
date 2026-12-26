@@ -241,7 +241,44 @@ static switch_status_t send_text(switch_core_session_t *session, char* text) {
     return stream_session_send_text(session, text);
 }
 
-#define STREAM_API_SYNTAX "<uuid> [start | stop | send_text | pause | resume | stats | graceful-shutdown ] [wss-url | path] [mono | mixed | stereo] [8000 | 16000] [metadata]"
+/* Preserve integer multiples of 8 kHz up to 64 kHz, and accept kHz aliases.
+ * Bound the input before arithmetic so malformed values cannot overflow. */
+static int parse_audio_sample_rate(const char *value, int *sampling)
+{
+    int rate = 0;
+    const char *p = value;
+
+    if (!p || !sampling || *p < '0' || *p > '9') {
+        return 0;
+    }
+
+    while (*p >= '0' && *p <= '9') {
+        int digit = *p - '0';
+        if (rate > (64000 - digit) / 10) {
+            return 0;
+        }
+        rate = rate * 10 + digit;
+        ++p;
+    }
+
+    if ((*p == 'k' || *p == 'K') && p[1] == '\0') {
+        if (rate > 64) {
+            return 0;
+        }
+        rate *= 1000;
+    } else if (*p != '\0') {
+        return 0;
+    }
+
+    if (rate < 8000 || rate > 64000 || rate % 8000 != 0) {
+        return 0;
+    }
+
+    *sampling = rate;
+    return 1;
+}
+
+#define STREAM_API_SYNTAX "<uuid> [start | stop | send_text | pause | resume | stats | graceful-shutdown ] [wss-url | path] [mono | mixed | stereo] [8k | 16k | 24k | 32k | 40k | 48k | 56k | 64k or Hz] [metadata]"
 SWITCH_STANDARD_API(stream_function)
 {
     char *mycmd = NULL, *argv[6] = { 0 };
@@ -318,21 +355,12 @@ SWITCH_STANDARD_API(stream_function)
                     switch_core_session_rwunlock(lsession);
                     goto done;
                 }
-                if (argc > 4) {
-                    if (0 == strcmp(argv[4], "16k")) {
-                        sampling = 16000;
-                    } else if (0 == strcmp(argv[4], "8k")) {
-                        sampling = 8000;
-                    } else {
-                        sampling = atoi(argv[4]);
-                    }
-                }
-                if (!validate_ws_uri(argv[2], &wsUri[0])) {
+                if (argc > 4 && !parse_audio_sample_rate(argv[4], &sampling)) {
+                    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
+                                      "invalid sample rate: %s; expected 8-64 kHz in 8 kHz steps\n", argv[4]);
+                } else if (!validate_ws_uri(argv[2], &wsUri[0])) {
                     switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
                                       "invalid websocket uri: %s\n", argv[2]);
-                } else if (sampling % 8000 != 0) {
-                    switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
-                                      "invalid sample rate: %s\n", argv[4]);
                 } else {
                     status = start_capture(lsession, flags, wsUri, sampling, metadata);
                 }
