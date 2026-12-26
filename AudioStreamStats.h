@@ -13,8 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 
-// Per-stream counters for audio chunks submitted to the WebSocket path.
-// A successful submission is acceptance into libwsc, not network delivery.
+// Queued bytes do not imply network delivery.
 class AudioStreamStats {
 public:
     struct CounterSnapshot {

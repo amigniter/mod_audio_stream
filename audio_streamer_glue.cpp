@@ -13,6 +13,7 @@
 #include "mod_audio_stream.h"
 #include "WebSocketClient.h"
 #include "AudioStreamStats.h"
+#include "OutboundAudioCodec.h"
 #include <switch_json.h>
 #include <fstream>
 #include <switch_buffer.h>
@@ -30,13 +31,13 @@ public:
     // Factory
     static std::shared_ptr<AudioStreamer> create(
         const char* uuid, const char* wsUri, const char* metadata, responseHandler_t callback, int deflate, int heart_beat,
-        int connection_timeout, int max_missed_pongs,
+        int connection_timeout, int max_missed_pongs, OutboundAudioFormat audio_format,
         bool suppressLog, const char* extra_headers, const char* tls_cafile, const char* tls_keyfile, 
         const char* tls_certfile, bool tls_disable_hostname_validation) {
 
         std::shared_ptr<AudioStreamer> sp(new AudioStreamer(
             uuid, wsUri, metadata, callback, deflate, heart_beat,
-            connection_timeout, max_missed_pongs, suppressLog, extra_headers, tls_cafile, tls_keyfile,
+            connection_timeout, max_missed_pongs, audio_format, suppressLog, extra_headers, tls_cafile, tls_keyfile,
             tls_certfile, tls_disable_hostname_validation
         ));
 
@@ -59,19 +60,31 @@ public:
     }
 
     void writeBinary(uint8_t* buffer, size_t len) {
+        const size_t payload_len = outboundPayloadSize(m_audioFormat, len);
         if (!m_readyForAudio.load(std::memory_order_acquire) || !isConnected()) {
-            m_audioStats.recordNotReady(len);
+            m_audioStats.recordNotReady(payload_len);
             return;
         }
-        if (client.sendBinary(buffer, len)) {
-            m_audioStats.recordQueued(len);
+
+        // Encode G.711 in place.
+        if (!encodeOutboundAudioInPlace(m_audioFormat, buffer, len)) {
+            m_audioStats.recordRejected(payload_len);
+            return;
+        }
+
+        if (client.sendBinary(buffer, payload_len)) {
+            m_audioStats.recordQueued(payload_len);
         } else {
-            m_audioStats.recordRejected(len);
+            m_audioStats.recordRejected(payload_len);
         }
     }
 
     void recordAudioNotReady(size_t len) {
-        m_audioStats.recordNotReady(len);
+        m_audioStats.recordNotReady(outboundPayloadSize(m_audioFormat, len));
+    }
+
+    const char* audioFormat() const {
+        return outboundAudioFormatName(m_audioFormat);
     }
 
     AudioStreamStats::Snapshot audioStats() const {
@@ -122,11 +135,11 @@ private:
     // Ctor
     AudioStreamer(
         const char* uuid, const char* wsUri, const char* metadata, responseHandler_t callback, int deflate, int heart_beat,
-        int connection_timeout, int max_missed_pongs,
+        int connection_timeout, int max_missed_pongs, OutboundAudioFormat audio_format,
         bool suppressLog, const char* extra_headers, const char* tls_cafile, const char* tls_keyfile, 
         const char* tls_certfile, bool tls_disable_hostname_validation
     ) : m_sessionId(uuid), m_initialMetadata(metadata ? metadata : ""), m_notify(callback), m_suppress_log(suppressLog),
-        m_extra_headers(extra_headers), m_playFile(0) {
+        m_extra_headers(extra_headers), m_playFile(0), m_audioFormat(audio_format) {
 
         WebSocketHeaders hdrs;
         WebSocketTLSOptions tls;
@@ -508,6 +521,7 @@ private:
     std::atomic<bool> m_cleanedUp{false};
     std::mutex m_stateMutex;
     std::atomic<bool> m_readyForAudio{false};
+    const OutboundAudioFormat m_audioFormat;
     AudioStreamStats m_audioStats;
 };
 
@@ -537,7 +551,7 @@ namespace {
     switch_status_t stream_data_init(private_t *tech_pvt, switch_core_session_t *session, char *wsUri,
                                      uint32_t sampling, int desiredSampling, int channels, char *metadata, responseHandler_t responseHandler,
                                      int deflate, int heart_beat, int connection_timeout, int max_missed_pongs,
-                                     bool suppressLog, int rtp_packets, const char* extra_headers,
+                                     OutboundAudioFormat audio_format, bool suppressLog, int rtp_packets, const char* extra_headers,
                                      const char *tls_cafile, const char *tls_keyfile, const char *tls_certfile, 
                                      bool tls_disable_hostname_validation)
     {
@@ -559,7 +573,8 @@ namespace {
         const size_t buflen = (FRAME_SIZE_8000 * desiredSampling / 8000 * channels * rtp_packets);
         
         auto sp = AudioStreamer::create(tech_pvt->sessionId, wsUri, metadata, responseHandler, deflate, heart_beat,
-                                        connection_timeout, max_missed_pongs, suppressLog, extra_headers, tls_cafile, tls_keyfile,
+                                        connection_timeout, max_missed_pongs, audio_format, suppressLog,
+                                        extra_headers, tls_cafile, tls_keyfile,
                                         tls_certfile, tls_disable_hostname_validation);
 
         tech_pvt->pAudioStreamer = new std::shared_ptr<AudioStreamer>(sp);
@@ -752,7 +767,7 @@ extern "C" {
             return SWITCH_STATUS_FALSE;
         }
 
-        // Use the same lock order and lifetime protection as send_text.
+        // Lock order: ctx -> tech_pvt.
         switch_mutex_lock(tech_pvt->mutex);
         auto *sp_wrap = static_cast<std::shared_ptr<AudioStreamer>*>(tech_pvt->pAudioStreamer);
         if (sp_wrap && *sp_wrap) {
@@ -765,8 +780,7 @@ extern "C" {
         switch_mutex_unlock(ctx->mutex);
         if (!streamer) return SWITCH_STATUS_FALSE;
 
-        // Keep the shared_ptr alive while taking the snapshot; do not hold
-        // FreeSWITCH locks while formatting the response.
+        // Snapshot outside the locks.
         const auto stats = streamer->audioStats();
         const bool connected = streamer->isConnected();
         const bool ready = connected && streamer->isReadyForAudio();
@@ -777,7 +791,7 @@ extern "C" {
 
         stream->write_function(stream,
             "{\"state\":\"%s\",\"websocket_connected\":%s,\"audio_ready\":%s,"
-            "\"sample_rate\":%d,\"channels\":%d,\"format\":\"pcm16\","
+            "\"sample_rate\":%d,\"channels\":%d,\"format\":\"%s\","
             "\"buffer_ms\":%d,\"duration_ms\":%llu,\"audio\":{"
             "\"chunks_prepared\":%llu,\"bytes_prepared\":%llu,"
             "\"chunks_queued\":%llu,\"bytes_queued\":%llu,"
@@ -785,7 +799,7 @@ extern "C" {
             "\"chunks_rejected\":%llu,\"bytes_rejected\":%llu}}\n",
             state == STREAM_STATE_PAUSED ? "paused" : "active",
             connected ? "true" : "false", ready ? "true" : "false",
-            sampling, channels, buffer_ms,
+            sampling, channels, streamer->audioFormat(), buffer_ms,
             static_cast<unsigned long long>(stats.duration_ms),
             static_cast<unsigned long long>(chunks_prepared),
             static_cast<unsigned long long>(bytes_prepared),
@@ -852,6 +866,20 @@ extern "C" {
 
         switch_channel_t *channel = switch_core_session_get_channel(session);
 
+        OutboundAudioFormat audio_format;
+        const char* format_value = switch_channel_get_variable(channel, "STREAM_AUDIO_FORMAT");
+        if (!parseOutboundAudioFormat(format_value, audio_format)) {
+            switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
+                              "Invalid STREAM_AUDIO_FORMAT; expected pcm16, pcmu or pcma.\n");
+            return SWITCH_STATUS_FALSE;
+        }
+        if (audio_format != OutboundAudioFormat::PCM16 && sampling != 8000) {
+            switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
+                              "STREAM_AUDIO_FORMAT=%s requires an output sample rate of 8 kHz.\n",
+                              outboundAudioFormatName(audio_format));
+            return SWITCH_STATUS_FALSE;
+        }
+
         if (switch_channel_var_true(channel, "STREAM_MESSAGE_DEFLATE")) {
             deflate = 1;
         }
@@ -877,7 +905,6 @@ extern "C" {
             }
         }
 
-        // Retain the defaults of libwsc 1.3.3 when no override is configured.
         const int connection_timeout =
             read_transport_option(session, "STREAM_CONNECTION_TIMEOUT", 1, 0, 3600);
         const int max_missed_pongs =
@@ -904,7 +931,7 @@ extern "C" {
         }
         if (SWITCH_STATUS_SUCCESS != stream_data_init(tech_pvt, session, wsUri, samples_per_second, sampling, channels, 
                                                         metadata, responseHandler, deflate, heart_beat, connection_timeout,
-                                                        max_missed_pongs, suppressLog, rtp_packets,
+                                                        max_missed_pongs, audio_format, suppressLog, rtp_packets,
                                                         extra_headers, tls_cafile, tls_keyfile, tls_certfile, tls_disable_hostname_validation)) {
             destroy_tech_pvt(tech_pvt);
             return SWITCH_STATUS_FALSE;
@@ -1055,7 +1082,7 @@ extern "C" {
     
         if (!streamer) return SWITCH_TRUE;
 
-        // Preserve the original connection gate for the entire batch.
+        // Check connection once per batch.
         const bool connected = streamer->isConnected();
         for (auto &chunk : pending_send) {
             if (!chunk.empty()) {

@@ -241,8 +241,7 @@ static switch_status_t send_text(switch_core_session_t *session, char* text) {
     return stream_session_send_text(session, text);
 }
 
-/* Preserve integer multiples of 8 kHz up to 64 kHz, and accept kHz aliases.
- * Bound the input before arithmetic so malformed values cannot overflow. */
+/* 8-64 kHz in 8 kHz steps. */
 static int parse_audio_sample_rate(const char *value, int *sampling)
 {
     int rate = 0;
@@ -314,7 +313,7 @@ SWITCH_STANDARD_API(stream_function)
             } else if (!strcasecmp(argv[1], "stats")) {
                 status = stream_session_stats(lsession, stream);
                 if (status == SWITCH_STATUS_SUCCESS) {
-                    // Return JSON only, without the generic success suffix.
+                    // JSON only.
                     switch_core_session_rwunlock(lsession);
                     goto done;
                 }

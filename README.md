@@ -113,6 +113,7 @@ The following channel variables can be used to fine tune websocket connection an
 | STREAM_MAX_MISSED_PONGS                 | Maximum unanswered pings (1–100)                           | 2       |
 | STREAM_SUPPRESS_LOG                    | true or 1, suppresses printing to log                   | off     |
 | STREAM_BUFFER_SIZE                     | buffer duration in milliseconds, divisible by 20        | 20      |
+| STREAM_AUDIO_FORMAT                     | Outbound audio format: `pcm16`, `pcmu`, or `pcma`         | pcm16   |
 | STREAM_EXTRA_HEADERS                   | JSON object for additional headers in string format     | none    |
 | ~~STREAM_NO_RECONNECT~~                    | true or 1, disables automatic websocket reconnection    | off     |
 | STREAM_TLS_CA_FILE                     | CA cert or bundle, or the special values SYSTEM or NONE | SYSTEM  |
@@ -152,7 +153,7 @@ The freeswitch module exposes the following API commands:
 ```
 uuid_audio_stream <uuid> start <wss-url> <mix-type> <sampling-rate> <metadata>
 ```
-Attaches a media bug and starts streaming audio (in L16 format) to the websocket server. The default output sample rate is 8 kHz. Audio is resampled when the requested rate differs from the FreeSWITCH media rate.
+Attaches a media bug and starts streaming binary audio to the websocket server (PCM16 by default). The default output sample rate is 8 kHz. Audio is resampled when the requested rate differs from the FreeSWITCH media rate.
 - `uuid` - Freeswitch channel unique id
 - `wss-url` - websocket url `ws://` or `wss://`
 - `mix-type` - choice of 
@@ -174,7 +175,7 @@ Attaches a media bug and starts streaming audio (in L16 format) to the websocket
 
   Rates must be positive multiples of 8000 Hz, between 8000 and 64000 Hz.
   The `k` suffix is case-insensitive. Invalid rates are rejected before
-  attaching the media bug.
+  attaching the media bug. G.711 formats require an output rate of 8 kHz.
 - `metadata` - (optional) a valid `utf-8` text to send. It will be sent the first before audio streaming starts.
 
 ```
@@ -196,6 +197,33 @@ Pauses audio stream
 uuid_audio_stream <uuid> resume
 ```
 Resumes audio stream
+
+### Outbound audio format
+
+Set the channel variable `STREAM_AUDIO_FORMAT` before starting the stream:
+
+```
+uuid_setvar <uuid> STREAM_AUDIO_FORMAT pcmu
+uuid_audio_stream <uuid> start ws://127.0.0.1:8765 mono 8k
+```
+
+| Format | Sample rate | Mono bytes per 20 ms | Mono bitrate |
+| --- | --- | ---: | ---: |
+| `pcm16` (default) | Any supported rate | 320 at 8 kHz | 128 kbit/s at 8 kHz |
+| `pcmu` (G.711 mu-law) | 8 kHz only | 160 | 64 kbit/s |
+| `pcma` (G.711 A-law) | 8 kHz only | 160 | 64 kbit/s |
+
+Audio is captured/resampled and buffered as PCM16; optional G.711 encoding
+occurs immediately before WebSocket submission. The result is raw binary
+G.711 bytes, not WAV, RTP, Base64 or JSON. Mono and mixed are single-channel;
+stereo preserves the original interleaved channel order (two bytes per
+sample instant for G.711). The receiving application must know the configured
+format and channel count. No format negotiation or metadata is added.
+
+The format is fixed when a stream starts. To change it, stop the stream,
+set the channel variable and start again. Unset or empty means PCM16.
+Format names are case-insensitive. Unknown formats and G.711 rates other
+than 8 kHz are rejected at startup.
 
 ### Streaming statistics
 
@@ -234,8 +262,8 @@ Returns a JSON snapshot for an active or paused stream:
 - `prepared` counts non-empty PCM16 chunks after optional resampling and buffering.
 - `queued` counts chunks accepted by libwsc, not bytes confirmed as delivered to the remote peer.
 - `not_ready` counts prepared chunks skipped because the WebSocket/audio gate was not ready.
-- `rejected` counts prepared chunks for which libwsc returned a failed send submission.
-- Byte counters measure PCM16 payload bytes, excluding WebSocket headers, compression and TLS overhead.
+- `rejected` counts prepared chunks that failed encoding (malformed PCM input) or for which libwsc returned a failed send submission.
+- Byte counters measure the selected format's raw binary payload bytes (intended payload size for chunks not queued), excluding WebSocket headers, compression and TLS overhead. The `format` field identifies the selected format.
 
 Counters reset when a new stream is created. Paused audio, media-bug samples
 skipped before chunk preparation, and incomplete buffered chunks are not counted.

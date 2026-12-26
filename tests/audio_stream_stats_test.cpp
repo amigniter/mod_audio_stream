@@ -6,7 +6,6 @@
  * See LICENSE and LICENSE_EXCEPTION for licensing terms.
  */
 
-// Standalone counters test (no FreeSWITCH headers or server required):
 // g++ -std=c++11 -pthread -Wall -Wextra -Werror tests/audio_stream_stats_test.cpp -o /tmp/audio_stream_stats_test
 // /tmp/audio_stream_stats_test
 
@@ -35,7 +34,6 @@ int main() {
             }
         });
     }
-    // Reading counters concurrently must not interfere with writers.
     for (unsigned i = 0; i < 1000; ++i) {
         const auto snapshot = stats.snapshot();
         assert(snapshot.queued.chunks <= workers * iterations);
@@ -51,7 +49,6 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(30));
     assert(stats.snapshot().duration_ms >= final.duration_ms + 20);
 
-    // A new stream has independent counters and elapsed time.
     AudioStreamStats next;
     const auto reset = next.snapshot();
     assert(reset.queued.chunks == 0 && reset.not_ready.chunks == 0 && reset.rejected.chunks == 0);
