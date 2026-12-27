@@ -2,7 +2,21 @@
 
 **Production-grade WebSocket audio streaming for FreeSWITCH.**
 
-Streams real-time audio between FreeSWITCH and external systems with correct lifecycle management, thread safety and predictable memory usage.
+**Public Edition v1.2.0** · AGPL-3.0-only with FreeSWITCH linking exception
+
+Streams real-time audio from FreeSWITCH to external WebSocket endpoints with correct lifecycle management, thread safety and predictable memory usage.
+
+## What's new in v1.2.0
+
+- Outbound audio formats: PCM16, G.711 PCMU/PCMA and raw Opus.
+- PCM16 sample rates from 8 to 64 kHz, in 8 kHz steps.
+- Per-stream JSON statistics via `uuid_audio_stream <uuid> stats`.
+- Configurable WebSocket connection timeout and missed-pong limit.
+- Optional Opus encoding with configurable bitrate (`-DUSE_OPUS=ON`).
+
+PCM16 and 20 ms buffering remain the defaults.
+
+[Audio formats](#outbound-audio-format) · [Streaming statistics](#streaming-statistics) · [Build instructions](#building)
 
 ### Building a Realtime Voice AI Application?
 
@@ -20,11 +34,14 @@ Go beyond audio streaming with our self-hosted Realtime Voice AI solutions.
 
 ### Editions
 
-This repository contains the open-source Community Edition of `mod_audio_stream`.
+This repository contains the open-source, unidirectional Public Edition of `mod_audio_stream`.
 
-Commercial **v1.1.0** adds bi-directional audio streaming, bridged-call playback and mixing, Named Pipe audio output, and other production features.
+The separate bidirectional edition adds continuous return-audio playback, bridged-call mixing, Named Pipe audio output and other production features. It is available as prebuilt Community Edition and commercially licensed binaries.
 
-- [Commercial Releases](https://github.com/amigniter/mod_audio_stream/releases)
+Starting with v1.2.0, public source releases use `public-v*` tags and commercial binary releases use `commercial-v*` tags. GitHub's automatically generated source archives contain the public source, not the commercial source.
+
+- [GitHub releases](https://github.com/amigniter/mod_audio_stream/releases)
+- [Binary downloads](https://modrealtime.ai/downloads)
 - [Contact](mailto:amsoftswitch@gmail.com)
 
 ### About
@@ -38,8 +55,11 @@ Commercial **v1.1.0** adds bi-directional audio streaming, bridged-call playback
 
 ### Official APT Repository
 
-Prebuilt Community Edition packages for Debian 12 (Bookworm) and
-Debian 13 (Trixie) are available from the official ModRealtime APT repository.
+Prebuilt Community Edition packages of the bidirectional module for Debian 12
+(Bookworm) and Debian 13 (Trixie) are available from the official ModRealtime APT
+repository. These binaries are separate from the open-source Public Edition
+documented here. To build the Public Edition v1.2.0, follow the source build
+instructions below.
 
 FreeSWITCH must be installed from the official SignalWire FreeSWITCH
 APT repository.
@@ -129,8 +149,7 @@ The following channel variables can be used to fine tune websocket connection an
 - Connection timeout controls the WebSocket connection/handshake timer. A value of `0` disables this timer.
 - Maximum missed pongs applies only when `STREAM_HEART_BEAT` is enabled. Invalid timeout or missed-pong values fall back to the defaults with a warning. Set these variables before starting the stream.
 - Suppress parameter is omitted by default(false). All the responses from websocket server will be printed to the log. Not to flood the log you can suppress it by setting the value to `true|1`. Events are fired still, it only affects printing to the log.
-- `Buffer Size` actually represents a duration of audio chunk sent to websocket. If you want to send e.g. 100ms audio packets to your ws endpoint
-you would set this variable to 100. If ommited, default packet size of 20ms will be sent as grabbed from the audio channel (which is default FreeSWITCH frame size)
+- `STREAM_BUFFER_SIZE` sets the PCM buffer duration in milliseconds (default 20 ms). A 100 ms buffer produces a single PCM16 or G.711 chunk, or five separate 20 ms Opus packets.
 - Extra headers should be a JSON object with key-value pairs representing additional HTTP headers. Each key should be a header name, and its corresponding value should be a string.
   ```json
   {
@@ -138,6 +157,7 @@ you would set this variable to 100. If ommited, default packet size of 20ms will
       "Header2": "Value2",
       "Header3": "Value3"
   }
+  ```
 - ~~Websocket automatic reconnection is on by default. To disable it set this channel variable to true or 1.~~
   - libwsc does not support automatic reconnection.
 - TLS (for WSS) options can be fine tuned with the `STREAM_TLS_*` channel variables:
@@ -217,12 +237,11 @@ uuid_audio_stream <uuid> start ws://127.0.0.1:8765 mono 8k
 | `pcma` (G.711 A-law) | 8 kHz only | 160 | 64 kbit/s |
 | `opus` | 8, 16, 24, 48 kHz | Variable | 24 kbit/s target by default |
 
-Audio is captured/resampled and buffered as PCM16; optional G.711 encoding
-occurs immediately before WebSocket submission. The result is raw binary
-G.711 bytes, not WAV, RTP, Base64 or JSON. Mono and mixed are single-channel;
-stereo preserves the original interleaved channel order (two bytes per
-sample instant for G.711). The receiving application must know the configured
-format and channel count. No format negotiation or metadata is added.
+Audio is captured, resampled and buffered as PCM16. G.711 and Opus encoding
+take place immediately before WebSocket submission. Binary messages contain
+raw audio payloads, not WAV, RTP, Base64 or JSON. Mono and mixed are single-channel;
+stereo preserves both channels (interleaved samples for PCM16 and G.711).
+The receiver must know the configured format and channel count. No format negotiation or custom header is added.
 
 The format is fixed when a stream starts. To change it, stop the stream,
 set the channel variable and start again. Unset or empty means PCM16.
@@ -374,7 +393,10 @@ There is an error with the connection. Multiple fields will be available on the 
 **Name**: mod_audio_stream::play
 **Body**: JSON
 
-Websocket server may return JSON object containing base64 encoded audio to be played by the user. To use this feature, response must follow the format:
+The WebSocket server may return a JSON object containing base64-encoded audio.
+The Public Edition writes the audio to a temporary file and emits a playback
+event with its path; it does not automatically stream return audio into the call.
+To use this feature, the response must follow the format:
 ```json
 {
   "type": "streamAudio",

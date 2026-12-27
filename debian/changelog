@@ -1,3 +1,16 @@
+mod-audio-stream (1.2.0) UNRELEASED; urgency=medium
+
+  * Add per-stream audio statistics API.
+  * Add configurable WebSocket connection timeout and missed pong limits.
+  * Extend PCM16 sample rate support up to 64 kHz.
+  * Add outbound G.711 PCMU and PCMA encoding.
+  * Add optional outbound raw Opus encoding.
+  * Add configurable Opus bitrate.
+  * Add audio codec and statistics tests.
+  * Update documentation and separate public and commercial release tags.
+
+ -- Milan M. <amsoftswitch@gmail.com>  Sun, 27 Dec 2026 10:24:50 +0100
+
 mod-audio-stream (1.0.1) UNRELEASED; urgency=medium
 
   * Change Community Edition license to GNU AGPL v3.
