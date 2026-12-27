@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <cstring>
 
-enum class OutboundAudioFormat { PCM16, PCMU, PCMA };
+enum class OutboundAudioFormat { PCM16, PCMU, PCMA, OPUS };
 
 inline bool audioFormatEquals(const char* value, const char* name) {
     if (!value) return false;
@@ -31,6 +31,8 @@ inline bool parseOutboundAudioFormat(const char* value, OutboundAudioFormat& for
         format = OutboundAudioFormat::PCMU;
     } else if (audioFormatEquals(value, "pcma")) {
         format = OutboundAudioFormat::PCMA;
+    } else if (audioFormatEquals(value, "opus")) {
+        format = OutboundAudioFormat::OPUS;
     } else {
         return false;
     }
@@ -41,6 +43,7 @@ inline const char* outboundAudioFormatName(OutboundAudioFormat format) {
     switch (format) {
         case OutboundAudioFormat::PCMU: return "pcmu";
         case OutboundAudioFormat::PCMA: return "pcma";
+        case OutboundAudioFormat::OPUS: return "opus";
         default: return "pcm16";
     }
 }
@@ -82,6 +85,7 @@ inline std::uint8_t encodePcma(std::int16_t sample) {
 }
 
 inline std::size_t outboundPayloadSize(OutboundAudioFormat format, std::size_t pcm_bytes) {
+    if (format == OutboundAudioFormat::OPUS) return 0;
     return format == OutboundAudioFormat::PCM16 ? pcm_bytes : pcm_bytes / 2;
 }
 
@@ -89,7 +93,7 @@ inline std::size_t outboundPayloadSize(OutboundAudioFormat format, std::size_t p
 inline bool encodeOutboundAudioInPlace(OutboundAudioFormat format,
                                        std::uint8_t* data, std::size_t pcm_bytes) {
     if (format == OutboundAudioFormat::PCM16) return true;
-    if (!data || pcm_bytes % sizeof(std::int16_t) != 0) return false;
+    if (format == OutboundAudioFormat::OPUS || !data || pcm_bytes % sizeof(std::int16_t) != 0) return false;
 
     const std::size_t samples = pcm_bytes / sizeof(std::int16_t);
     for (std::size_t i = 0; i < samples; ++i) {

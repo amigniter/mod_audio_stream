@@ -11,6 +11,7 @@ set(CMAKE_SHARED_LIBRARY_PREFIX "")
 set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -g")
 
 option(ENABLE_LOCAL "Enable local compile/debug specific" OFF)
+option(USE_OPUS "Enable outbound Opus encoding" OFF)
 if(ENABLE_LOCAL)
     set(ENV{PKG_CONFIG_PATH} "/usr/local/freeswitch/lib/pkgconfig:$ENV{PKG_CONFIG_PATH}")
 endif()
@@ -18,6 +19,9 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 find_package(PkgConfig REQUIRED)
 find_package(SpeexDSP REQUIRED)
+if(USE_OPUS)
+    find_package(Opus REQUIRED)
+endif()
 
 pkg_check_modules(FreeSWITCH REQUIRED IMPORTED_TARGET freeswitch)
 pkg_get_variable(FS_MOD_DIR freeswitch modulesdir)
@@ -41,6 +45,11 @@ target_link_libraries(mod_audio_stream PRIVATE
     libwsc
 )
 
+if(USE_OPUS)
+    target_link_libraries(mod_audio_stream PRIVATE Opus::opus)
+    target_compile_definitions(mod_audio_stream PRIVATE USE_OPUS)
+endif()
+
 if(CMAKE_BUILD_TYPE MATCHES "Release")
     set_target_properties(${PROJECT_NAME} 
         PROPERTIES 
@@ -49,6 +58,9 @@ endif()
 
 set(CPACK_COMPONENTS_ALL ${PROJECT_NAME} changelog.gz copyright)
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "libc6, libspeexdsp1, openssl, zlib1g, libfreeswitch1")
+if(USE_OPUS)
+    string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", libopus0")
+endif()
 set(CPACK_PACKAGE_NAME "mod-audio-stream")
 set(CMAKE_INSTALL_DOCDIR "share/doc/${CPACK_PACKAGE_NAME}")
 

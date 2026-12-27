@@ -21,7 +21,9 @@ int main() {
     assert(parseOutboundAudioFormat("PCM16", format) && format == OutboundAudioFormat::PCM16);
     assert(parseOutboundAudioFormat("PCMU", format) && format == OutboundAudioFormat::PCMU);
     assert(parseOutboundAudioFormat("pcma", format) && format == OutboundAudioFormat::PCMA);
-    assert(!parseOutboundAudioFormat("opus", format));
+    assert(parseOutboundAudioFormat("OPUS", format) && format == OutboundAudioFormat::OPUS);
+    assert(std::strcmp(outboundAudioFormatName(format), "opus") == 0);
+    assert(!parseOutboundAudioFormat("aac", format));
     assert(!parseOutboundAudioFormat("PCMU-extra", format));
 
     const std::int16_t input[] = {
@@ -57,6 +59,8 @@ int main() {
     assert(outboundPayloadSize(OutboundAudioFormat::PCMU, 320) == 160);
     assert(outboundPayloadSize(OutboundAudioFormat::PCMA, 640) == 320);
     assert(outboundPayloadSize(OutboundAudioFormat::PCMU, 1600) == 800);
+    assert(outboundPayloadSize(OutboundAudioFormat::OPUS, 1600) == 0);
+    assert(!encodeOutboundAudioInPlace(OutboundAudioFormat::OPUS, data.data(), sizeof(input)));
     assert(!encodeOutboundAudioInPlace(OutboundAudioFormat::PCMU, data.data(), 1));
     assert(!encodeOutboundAudioInPlace(OutboundAudioFormat::PCMA, nullptr, 2));
 

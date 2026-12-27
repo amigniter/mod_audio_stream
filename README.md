@@ -68,7 +68,7 @@ sudo apt install mod-audio-stream
 ```
 
 ### Dependencies
-It requires `libfreeswitch-dev`, `libssl-dev`, `zlib1g-dev`, `libevent-dev` and `libspeexdsp-dev` on Debian/Ubuntu which are regular packages for Freeswitch installation.
+It requires `libfreeswitch-dev`, `libssl-dev`, `zlib1g-dev`, `libevent-dev` and `libspeexdsp-dev` on Debian/Ubuntu which are regular packages for Freeswitch installation. Optional Opus encoding requires `libopus-dev`.
 ### Building
 After cloning please execute: **git submodule init** and **git submodule update** to initialize the submodule.
 #### Custom path
@@ -84,6 +84,8 @@ make
 sudo make install
 ```
 **TLS** is `OFF` by default. To build with TLS support add `-DUSE_TLS=ON` to cmake line.
+
+**Opus** is optional. Install `libopus-dev` and add `-DUSE_OPUS=ON` to enable outbound Opus encoding.
 
 #### DEB Package
 To build DEB package after making the module:
@@ -113,7 +115,8 @@ The following channel variables can be used to fine tune websocket connection an
 | STREAM_MAX_MISSED_PONGS                 | Maximum unanswered pings (1–100)                           | 2       |
 | STREAM_SUPPRESS_LOG                    | true or 1, suppresses printing to log                   | off     |
 | STREAM_BUFFER_SIZE                     | buffer duration in milliseconds, divisible by 20        | 20      |
-| STREAM_AUDIO_FORMAT                     | Outbound audio format: `pcm16`, `pcmu`, or `pcma`         | pcm16   |
+| STREAM_AUDIO_FORMAT                     | Outbound audio format: `pcm16`, `pcmu`, `pcma`, or `opus` | pcm16   |
+| STREAM_OPUS_BITRATE                      | Opus target bitrate in bit/s (6000–256000)             | 24000 mono / 48000 stereo |
 | STREAM_EXTRA_HEADERS                   | JSON object for additional headers in string format     | none    |
 | ~~STREAM_NO_RECONNECT~~                    | true or 1, disables automatic websocket reconnection    | off     |
 | STREAM_TLS_CA_FILE                     | CA cert or bundle, or the special values SYSTEM or NONE | SYSTEM  |
@@ -175,7 +178,7 @@ Attaches a media bug and starts streaming binary audio to the websocket server (
 
   Rates must be positive multiples of 8000 Hz, between 8000 and 64000 Hz.
   The `k` suffix is case-insensitive. Invalid rates are rejected before
-  attaching the media bug. G.711 formats require an output rate of 8 kHz.
+  attaching the media bug. G.711 requires 8 kHz; Opus supports 8, 16, 24 and 48 kHz.
 - `metadata` - (optional) a valid `utf-8` text to send. It will be sent the first before audio streaming starts.
 
 ```
@@ -212,6 +215,7 @@ uuid_audio_stream <uuid> start ws://127.0.0.1:8765 mono 8k
 | `pcm16` (default) | Any supported rate | 320 at 8 kHz | 128 kbit/s at 8 kHz |
 | `pcmu` (G.711 mu-law) | 8 kHz only | 160 | 64 kbit/s |
 | `pcma` (G.711 A-law) | 8 kHz only | 160 | 64 kbit/s |
+| `opus` | 8, 16, 24, 48 kHz | Variable | 24 kbit/s target by default |
 
 Audio is captured/resampled and buffered as PCM16; optional G.711 encoding
 occurs immediately before WebSocket submission. The result is raw binary
@@ -224,6 +228,25 @@ The format is fixed when a stream starts. To change it, stop the stream,
 set the channel variable and start again. Unset or empty means PCM16.
 Format names are case-insensitive. Unknown formats and G.711 rates other
 than 8 kHz are rejected at startup.
+
+#### Opus
+
+Build with `-DUSE_OPUS=ON` and start a stream:
+
+```
+uuid_setvar <uuid> STREAM_AUDIO_FORMAT opus
+uuid_setvar <uuid> STREAM_OPUS_BITRATE 24000
+uuid_audio_stream <uuid> start wss://example.com/audio mono 24k
+```
+
+Each binary message contains one raw 20 ms Opus packet (no RTP, Ogg, WAV or custom header).
+The existing PCM16 buffer remains in use. With `STREAM_BUFFER_SIZE=100`, five separate
+Opus packets are submitted per complete buffer. Mono, mixed and stereo are supported.
+The receiver must know the format and channel count; an Opus decoder may use a
+supported output sample rate independently of the encoder's input sample rate.
+Opus is encoded using VBR; packet sizes vary. The default target is 24 kbit/s
+for mono/mixed and 48 kbit/s for stereo. Invalid bitrate settings fall back to the default.
+If Opus support is not compiled in, selecting `opus` fails at startup.
 
 ### Streaming statistics
 
@@ -257,13 +280,13 @@ Returns a JSON snapshot for an active or paused stream:
 ```
 
 - `duration_ms` is elapsed monotonic time since stream creation, including paused time.
-- `buffer_ms` is the configured audio chunk/buffer duration (20 ms by default).
+- `buffer_ms` is the configured PCM buffer duration (20 ms by default); Opus packets are always 20 ms.
 - `websocket_connected` and `audio_ready` report the current WebSocket and audio gate state.
-- `prepared` counts non-empty PCM16 chunks after optional resampling and buffering.
+- `prepared` counts non-empty PCM16/G.711 chunks or complete 20 ms Opus frames after resampling and buffering.
 - `queued` counts chunks accepted by libwsc, not bytes confirmed as delivered to the remote peer.
 - `not_ready` counts prepared chunks skipped because the WebSocket/audio gate was not ready.
 - `rejected` counts prepared chunks that failed encoding (malformed PCM input) or for which libwsc returned a failed send submission.
-- Byte counters measure the selected format's raw binary payload bytes (intended payload size for chunks not queued), excluding WebSocket headers, compression and TLS overhead. The `format` field identifies the selected format.
+- Byte counters measure the selected format's raw binary payload bytes (intended payload size for chunks not queued), excluding WebSocket headers, compression and TLS overhead. The `format` field identifies the selected format. For Opus, frames skipped before encoding and encoding failures contribute zero bytes because no encoded payload exists.
 
 Counters reset when a new stream is created. Paused audio, media-bug samples
 skipped before chunk preparation, and incomplete buffered chunks are not counted.

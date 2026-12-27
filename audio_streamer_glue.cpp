@@ -14,6 +14,9 @@
 #include "WebSocketClient.h"
 #include "AudioStreamStats.h"
 #include "OutboundAudioCodec.h"
+#ifdef USE_OPUS
+#include "OutboundOpusEncoder.h"
+#endif
 #include <switch_json.h>
 #include <fstream>
 #include <switch_buffer.h>
@@ -32,7 +35,8 @@ public:
     static std::shared_ptr<AudioStreamer> create(
         const char* uuid, const char* wsUri, const char* metadata, responseHandler_t callback, int deflate, int heart_beat,
         int connection_timeout, int max_missed_pongs, OutboundAudioFormat audio_format,
-        bool suppressLog, const char* extra_headers, const char* tls_cafile, const char* tls_keyfile, 
+        int sampling, int channels, int opus_bitrate, bool suppressLog,
+        const char* extra_headers, const char* tls_cafile, const char* tls_keyfile,
         const char* tls_certfile, bool tls_disable_hostname_validation) {
 
         std::shared_ptr<AudioStreamer> sp(new AudioStreamer(
@@ -40,6 +44,22 @@ public:
             connection_timeout, max_missed_pongs, audio_format, suppressLog, extra_headers, tls_cafile, tls_keyfile,
             tls_certfile, tls_disable_hostname_validation
         ));
+
+#ifdef USE_OPUS
+        if (audio_format == OutboundAudioFormat::OPUS) {
+            sp->m_opus.reset(new OutboundOpusEncoder());
+            const int err = sp->m_opus->init(sampling, channels, opus_bitrate);
+            if (err != OPUS_OK) {
+                switch_log_printf(SWITCH_CHANNEL_LOG, SWITCH_LOG_ERROR,
+                                  "(%s) Opus encoder init failed: %s.\n", uuid, opus_strerror(err));
+                return nullptr;
+            }
+        }
+#else
+        (void)sampling;
+        (void)channels;
+        (void)opus_bitrate;
+#endif
 
         sp->bindCallbacks(std::weak_ptr<AudioStreamer>(sp));
 
@@ -60,6 +80,12 @@ public:
     }
 
     void writeBinary(uint8_t* buffer, size_t len) {
+#ifdef USE_OPUS
+        if (m_opus) {
+            writeOpus(buffer, len, m_readyForAudio.load(std::memory_order_acquire) && isConnected());
+            return;
+        }
+#endif
         const size_t payload_len = outboundPayloadSize(m_audioFormat, len);
         if (!m_readyForAudio.load(std::memory_order_acquire) || !isConnected()) {
             m_audioStats.recordNotReady(payload_len);
@@ -79,7 +105,15 @@ public:
         }
     }
 
-    void recordAudioNotReady(size_t len) {
+    void recordAudioNotReady(const uint8_t* buffer, size_t len) {
+#ifdef USE_OPUS
+        if (m_opus) {
+            writeOpus(buffer, len, false);
+            return;
+        }
+#else
+        (void)buffer;
+#endif
         m_audioStats.recordNotReady(outboundPayloadSize(m_audioFormat, len));
     }
 
@@ -132,6 +166,26 @@ public:
     }
 
 private:
+#ifdef USE_OPUS
+    void writeOpus(const uint8_t* buffer, size_t len, bool ready) {
+        if (!m_opus->write(buffer, len, ready, [this, ready](const unsigned char* packet, int size) {
+            if (!ready) {
+                m_audioStats.recordNotReady(0);
+            } else if (size <= 0) {
+                m_audioStats.recordRejected(0);
+            } else if (!m_readyForAudio.load(std::memory_order_acquire) || !isConnected()) {
+                m_audioStats.recordNotReady(static_cast<size_t>(size));
+            } else if (client.sendBinary(packet, static_cast<size_t>(size))) {
+                m_audioStats.recordQueued(static_cast<size_t>(size));
+            } else {
+                m_audioStats.recordRejected(static_cast<size_t>(size));
+            }
+        })) {
+            m_audioStats.recordRejected(0);
+        }
+    }
+#endif
+
     // Ctor
     AudioStreamer(
         const char* uuid, const char* wsUri, const char* metadata, responseHandler_t callback, int deflate, int heart_beat,
@@ -523,6 +577,9 @@ private:
     std::atomic<bool> m_readyForAudio{false};
     const OutboundAudioFormat m_audioFormat;
     AudioStreamStats m_audioStats;
+#ifdef USE_OPUS
+    std::unique_ptr<OutboundOpusEncoder> m_opus;
+#endif
 };
 
 
@@ -551,7 +608,7 @@ namespace {
     switch_status_t stream_data_init(private_t *tech_pvt, switch_core_session_t *session, char *wsUri,
                                      uint32_t sampling, int desiredSampling, int channels, char *metadata, responseHandler_t responseHandler,
                                      int deflate, int heart_beat, int connection_timeout, int max_missed_pongs,
-                                     OutboundAudioFormat audio_format, bool suppressLog, int rtp_packets, const char* extra_headers,
+                                     OutboundAudioFormat audio_format, int opus_bitrate, bool suppressLog, int rtp_packets, const char* extra_headers,
                                      const char *tls_cafile, const char *tls_keyfile, const char *tls_certfile, 
                                      bool tls_disable_hostname_validation)
     {
@@ -573,9 +630,11 @@ namespace {
         const size_t buflen = (FRAME_SIZE_8000 * desiredSampling / 8000 * channels * rtp_packets);
         
         auto sp = AudioStreamer::create(tech_pvt->sessionId, wsUri, metadata, responseHandler, deflate, heart_beat,
-                                        connection_timeout, max_missed_pongs, audio_format, suppressLog,
-                                        extra_headers, tls_cafile, tls_keyfile,
+                                        connection_timeout, max_missed_pongs, audio_format, desiredSampling, channels,
+                                        opus_bitrate, suppressLog, extra_headers, tls_cafile, tls_keyfile,
                                         tls_certfile, tls_disable_hostname_validation);
+
+        if (!sp) return SWITCH_STATUS_FALSE;
 
         tech_pvt->pAudioStreamer = new std::shared_ptr<AudioStreamer>(sp);
 
@@ -870,14 +929,32 @@ extern "C" {
         const char* format_value = switch_channel_get_variable(channel, "STREAM_AUDIO_FORMAT");
         if (!parseOutboundAudioFormat(format_value, audio_format)) {
             switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
-                              "Invalid STREAM_AUDIO_FORMAT; expected pcm16, pcmu or pcma.\n");
+                              "Invalid STREAM_AUDIO_FORMAT; expected pcm16, pcmu, pcma or opus.\n");
             return SWITCH_STATUS_FALSE;
         }
-        if (audio_format != OutboundAudioFormat::PCM16 && sampling != 8000) {
+        if ((audio_format == OutboundAudioFormat::PCMU || audio_format == OutboundAudioFormat::PCMA) &&
+            sampling != 8000) {
             switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
                               "STREAM_AUDIO_FORMAT=%s requires an output sample rate of 8 kHz.\n",
                               outboundAudioFormatName(audio_format));
             return SWITCH_STATUS_FALSE;
+        }
+
+        int opus_bitrate = 0;
+        if (audio_format == OutboundAudioFormat::OPUS) {
+#ifdef USE_OPUS
+            if (!OutboundOpusEncoder::supportsRate(sampling)) {
+                switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
+                                  "Opus requires an output sample rate of 8, 16, 24 or 48 kHz.\n");
+                return SWITCH_STATUS_FALSE;
+            }
+            opus_bitrate = read_transport_option(session, "STREAM_OPUS_BITRATE",
+                                                channels == 2 ? 48000 : 24000, 6000, 256000);
+#else
+            switch_log_printf(SWITCH_CHANNEL_SESSION_LOG(session), SWITCH_LOG_ERROR,
+                              "Opus support is not enabled. Build with USE_OPUS=ON.\n");
+            return SWITCH_STATUS_FALSE;
+#endif
         }
 
         if (switch_channel_var_true(channel, "STREAM_MESSAGE_DEFLATE")) {
@@ -931,7 +1008,7 @@ extern "C" {
         }
         if (SWITCH_STATUS_SUCCESS != stream_data_init(tech_pvt, session, wsUri, samples_per_second, sampling, channels, 
                                                         metadata, responseHandler, deflate, heart_beat, connection_timeout,
-                                                        max_missed_pongs, audio_format, suppressLog, rtp_packets,
+                                                        max_missed_pongs, audio_format, opus_bitrate, suppressLog, rtp_packets,
                                                         extra_headers, tls_cafile, tls_keyfile, tls_certfile, tls_disable_hostname_validation)) {
             destroy_tech_pvt(tech_pvt);
             return SWITCH_STATUS_FALSE;
@@ -1089,7 +1166,7 @@ extern "C" {
                 if (connected) {
                     streamer->writeBinary(chunk.data(), chunk.size());
                 } else {
-                    streamer->recordAudioNotReady(chunk.size());
+                    streamer->recordAudioNotReady(chunk.data(), chunk.size());
                 }
             }
         }
